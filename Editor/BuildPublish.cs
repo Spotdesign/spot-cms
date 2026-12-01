@@ -55,6 +55,7 @@ namespace SpotCMS
         private bool _buildMac;
         private bool _replaceExisting;
         private string _version = "";
+        private string _releaseNotes = "";
 
         // discovered context
         private string _owner = "", _repo = "", _branch = "main", _handle = "";
@@ -147,6 +148,10 @@ namespace SpotCMS
                 }
             }
 
+            EditorGUILayout.Space(6);
+            EditorGUILayout.LabelField("Release notes  (what's new — shown on the download page)");
+            _releaseNotes = EditorGUILayout.TextArea(_releaseNotes, GUILayout.MinHeight(52));
+
             EditorGUILayout.Space(8);
             using (new EditorGUI.DisabledScope(_busy || !CanPublish()))
             {
@@ -228,11 +233,14 @@ namespace SpotCMS
                     releaseId = rel.Value.id;
                     existingAssets = rel.Value.assets;
                     Log($"Replacing assets on existing release \"{rel.Value.name}\" (id {releaseId}).");
+                    if (!string.IsNullOrWhiteSpace(_releaseNotes))
+                        Log(await GitHubUpdateReleaseBody(_owner, _repo, token, releaseId, _releaseNotes)
+                            ? "release notes updated." : "could not update release notes.");
                 }
                 else
                 {
                     Log($"Creating release \"{_version}\" on {_owner}/{_repo}…");
-                    var created = await GitHubCreateRelease(_owner, _repo, token, _version, _branch);
+                    var created = await GitHubCreateRelease(_owner, _repo, token, _version, _branch, _releaseNotes);
                     if (created == null) { Log("Release creation failed — see errors above."); return; }
                     releaseId = created.Value;
                     Log("Release id " + releaseId);
@@ -338,13 +346,14 @@ namespace SpotCMS
             return name;
         }
 
-        private async Task<long?> GitHubCreateRelease(string owner, string repo, string token, string version, string branch)
+        private async Task<long?> GitHubCreateRelease(string owner, string repo, string token, string version, string branch, string notes)
         {
             using var c = MakeClient(token);
             var payload = "{" +
                 "\"tag_name\":" + JsonQuote(version) + "," +
                 "\"target_commitish\":" + JsonQuote(branch) + "," +
                 "\"name\":" + JsonQuote(version) + "," +
+                "\"body\":" + JsonQuote(notes ?? "") + "," +
                 "\"draft\":false,\"prerelease\":false}";
             var r = await c.PostAsync($"https://api.github.com/repos/{owner}/{repo}/releases",
                 new StringContent(payload, Encoding.UTF8, "application/json"));
@@ -352,6 +361,18 @@ namespace SpotCMS
             if (!r.IsSuccessStatusCode) { Log("  create release " + (int)r.StatusCode + ": " + body); return null; }
             var idStr = JsonStr(body, "id");
             return long.TryParse(idStr, out var id) ? id : (long?)null;
+        }
+
+        // Update just the body (release notes) of an existing release — used in replace mode.
+        private async Task<bool> GitHubUpdateReleaseBody(string owner, string repo, string token, long releaseId, string notes)
+        {
+            using var c = MakeClient(token);
+            var req = new HttpRequestMessage(new HttpMethod("PATCH"),
+                $"https://api.github.com/repos/{owner}/{repo}/releases/{releaseId}")
+            { Content = new StringContent("{\"body\":" + JsonQuote(notes ?? "") + "}", Encoding.UTF8, "application/json") };
+            var r = await c.SendAsync(req);
+            if (!r.IsSuccessStatusCode) { Log("  update notes " + (int)r.StatusCode + ": " + await r.Content.ReadAsStringAsync()); return false; }
+            return true;
         }
 
         // Latest release with its id, name and asset list (for replace mode).
@@ -548,7 +569,9 @@ namespace SpotCMS
             return Regex.Unescape(m.Groups[1].Value);
         }
 
-        private static string JsonQuote(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        private static string JsonQuote(string s) => "\"" + s
+            .Replace("\\", "\\\\").Replace("\"", "\\\"")
+            .Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t") + "\"";
 
         private static string ReadableSize(long bytes)
         {

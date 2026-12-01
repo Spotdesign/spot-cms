@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.7] - 2026-12-01
+### Added
+- Build & Publish "Release notes" field. The text is written to the GitHub release body (on create,
+  and via PATCH in replace mode) and shown as a "What's new" card on the download page. JSON string
+  escaping now handles newlines so multi-line notes publish correctly.
+
 ## [1.0.6] - 2026-11-26
 ### Added
 - Sidecar files: loose files listed in `<project root>/deploy-files.txt` (one path per line, relative
